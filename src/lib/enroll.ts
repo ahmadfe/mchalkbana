@@ -5,6 +5,7 @@ import { courseEmailInfo, recalcSeats } from './kurser';
 import { decryptPersonnummer, formatPersonnummer } from './personnummer';
 import { parseStudentInput, toStudentDto } from './students';
 import { sendBookingConfirmationEmail } from './email';
+import { sameDayBookings, sameDayMessage, type SameDayHit } from './sameDay';
 
 /*
  * Anmäla en elev ur elevregistret till en kurs – används av admin (kurssidan) och lärare (lärarportalen).
@@ -49,8 +50,12 @@ export async function createOrFindStudent(body: Record<string, unknown>): Promis
 export async function enrollStudent(
   sessionId: number,
   studentId: number,
-  opts: { sendConfirmation: boolean; bookedByRole: 'admin' | 'instructor'; seats: 'public' | 'physical'; comboParts?: ComboParts },
-): Promise<{ error: string; status: number } | { bookingId: number }> {
+  opts: {
+    sendConfirmation: boolean; bookedByRole: 'admin' | 'instructor'; seats: 'public' | 'physical'; comboParts?: ComboParts;
+    /** Admin har sett varningen om bokning samma dag och vill ändå boka */
+    ignoreSameDay?: boolean;
+  },
+): Promise<{ error: string; status: number; sameDay?: SameDayHit[] } | { bookingId: number }> {
   const [session, student] = await Promise.all([
     prisma.session.findUnique({ where: { id: sessionId }, include: { course: true, school: true } }),
     prisma.student.findUnique({ where: { id: studentId } }),
@@ -71,6 +76,12 @@ export async function enrollStudent(
     },
   });
   if (duplicate) return { error: 'Eleven är redan anmäld till kursen', status: 409 };
+
+  // Samma elev redan bokad samma dag på samma kurs (annat pass) – t.ex. bokat och betalat själv
+  if (!opts.ignoreSameDay) {
+    const sameDay = await sameDayBookings(sessionId, { studentId: student.id, personnummer: pnr });
+    if (sameDay.length) return { error: sameDayMessage(`${student.firstName} ${student.lastName}`.trim(), sameDay), status: 409, sameDay };
+  }
 
   if (opts.seats === 'public') {
     await recalcSeats(sessionId);

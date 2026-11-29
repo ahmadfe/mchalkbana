@@ -46,7 +46,7 @@ export async function moveOptions(bookingId: number): Promise<{ current: { start
 export async function moveBooking(bookingId: number, newSessionId: number, notify: boolean): Promise<Result> {
   const booking = await prisma.booking.findUnique({
     where: { id: bookingId },
-    include: { session: true, user: { select: { name: true, email: true } } },
+    include: { session: { include: { course: { select: { titleSv: true } } } }, user: { select: { name: true, email: true } } },
   });
   if (!booking) return { ok: false, status: 404, error: 'Bokningen hittades inte' };
   if (booking.sessionId === newSessionId) return { ok: false, status: 400, error: 'Eleven är redan på det här tillfället' };
@@ -60,7 +60,11 @@ export async function moveBooking(bookingId: number, newSessionId: number, notif
   });
   if (!target) return { ok: false, status: 404, error: 'Kurstillfället hittades inte' };
   if (target.status === 'canceled') return { ok: false, status: 400, error: 'Kurstillfället är inställt' };
-  if (target.courseId !== booking.session.courseId) return { ok: false, status: 400, error: 'Eleven kan bara flyttas till samma kurs' };
+  // Samma kurs – eller samma kursnamn samma dag (två kurstyper med samma namn ger "likadana" pass, se sameDay.ts)
+  const norm = (t: string) => t.trim().toLowerCase().replace(/s+/g, ' ');
+  const day = stockholmDay(booking.session.startTime);
+  const sameDayTwin = norm(target.course.titleSv) === norm(booking.session.course.titleSv) && target.startTime >= day.from && target.startTime < day.to;
+  if (target.courseId !== booking.session.courseId && !sameDayTwin) return { ok: false, status: 400, error: 'Eleven kan bara flyttas till samma kurs' };
   if (target.startTime < stockholmDay(new Date()).from) return { ok: false, status: 400, error: 'Kurstillfället har redan varit' };
 
   const overbooked = target._count.bookings >= target.seatLimit;

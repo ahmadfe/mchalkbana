@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { getAuthUserFromRequest } from '@/lib/auth';
+import { sameDayBookings } from '@/lib/sameDay';
 
 export async function POST(request: Request, { params }: { params: { id: string } }) {
   const authUser = await getAuthUserFromRequest(request);
@@ -9,7 +10,7 @@ export async function POST(request: Request, { params }: { params: { id: string 
   }
 
   const bookingId = parseInt(params.id);
-  const { amount, provider, transactionId, note } = await request.json();
+  const { amount, provider, transactionId, note, confirmDuplicate } = await request.json();
 
   const sum = Math.round(Number(amount));
   if (!provider || !Number.isFinite(sum) || sum < 0) {
@@ -27,6 +28,17 @@ export async function POST(request: Request, { params }: { params: { id: string 
   });
   if (!booking) return NextResponse.json({ error: 'Bokning hittades inte' }, { status: 404 });
   if (booking.payment) return NextResponse.json({ error: 'Betalning finns redan för denna bokning' }, { status: 400 });
+
+  // Har samma person redan betalat på en annan bokning samma dag (samma kurs)? Fråga admin innan pengarna räknas två gånger.
+  if (!confirmDuplicate) {
+    const paidElsewhere = (await sameDayBookings(booking.sessionId, { studentId: booking.studentId, personnummer: booking.personnummer }, bookingId)).filter(h => h.paid);
+    if (paidElsewhere.length) {
+      return NextResponse.json({
+        error: `${booking.guestName ?? 'Eleven'} har redan betalat på en annan bokning samma dag: ${paidElsewhere.map(h => h.text).join('; ')}.`,
+        duplicatePayment: paidElsewhere,
+      }, { status: 409 });
+    }
+  }
 
   const [payment] = await prisma.$transaction([
     prisma.payment.create({

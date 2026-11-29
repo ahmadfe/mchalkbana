@@ -822,12 +822,18 @@ export default function AdminPage() {
     if (!addPaymentBookingId) return;
     setAddPaymentSaving(true);
     setAddPaymentError('');
-    const res = await fetch(`/api/admin/bookings/${addPaymentBookingId}/payment`, {
+    const send = (extra = {}) => fetch(`/api/admin/bookings/${addPaymentBookingId}/payment`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(addPaymentForm),
+      body: JSON.stringify({ ...addPaymentForm, ...extra }),
     });
-    const data = await res.json();
+    let res = await send();
+    let data = await res.json();
+    // Redan betalt på en annan bokning samma dag – fråga innan pengarna räknas två gånger
+    if (res.status === 409 && data.duplicatePayment && confirm(`⚠️ ${data.error}\n\nRegistrera ändå en NY betalning?`)) {
+      res = await send({ confirmDuplicate: true });
+      data = await res.json();
+    }
     setAddPaymentSaving(false);
     if (!res.ok) { setAddPaymentError(data.error || 'Något gick fel'); return; }
     setAddPaymentBookingId(null);

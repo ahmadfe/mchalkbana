@@ -17,6 +17,7 @@ import { normalizePersonnummer } from '@/lib/pnr';
 import { Badge, Button, Card, Checkbox, Select, formatDate } from '@/components/admin/ui';
 import { CREDIT_METHOD_LABEL } from '@/lib/schoolCreditLabels';
 import { ReservationFields, newReservation, reservationPayload, useReservationData, type ReservationDraft } from '@/components/admin/Reservations';
+import type { SameDayHit } from '@/lib/sameDay';
 
 interface Kurs {
   id: number;
@@ -478,7 +479,26 @@ function ParticipantRow({ p, locale, onChange, behorighet, canCheckIn, instructo
   const pay = async () => {
     if (provider === 'swishreq') return sendSwish();
     if (payer === 'school') await call(`/api/checkin/${p.bookingId}/school`, 'PATCH', { schoolUserId: Number(schoolId) });
-    else await call(`/api/admin/bookings/${p.bookingId}/payment`, 'POST', { amount: Number(amount), provider, note: payNote });
+    else {
+      const body = { amount: Number(amount), provider, note: payNote };
+      setBusy(true);
+      let res = await fetch(`/api/admin/bookings/${p.bookingId}/payment`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      let d = await res.json().catch(() => ({}));
+      // Redan betalt på en annan bokning samma dag – fråga innan pengarna räknas två gånger
+      if (res.status === 409 && d.duplicatePayment) {
+        const again = confirm(`⚠️ ${d.error}
+
+Om det är samma betalning: tryck Avbryt, avboka den här bokningen och flytta den betalda hit (Flytta).
+
+Registrera ändå en NY betalning?`);
+        if (!again) { setBusy(false); return; }
+        res = await fetch(`/api/admin/bookings/${p.bookingId}/payment`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, confirmDuplicate: true }) });
+        d = await res.json().catch(() => ({}));
+      }
+      if (!res.ok) alert(d.error ?? 'Något gick fel');
+      await onChange();
+      setBusy(false);
+    }
     setPaying(false);
   };
 
@@ -858,6 +878,8 @@ function AddStudent({ kursId, onAdded, isKombo }: { kursId: number; onAdded: () 
   const [error, setError] = useState('');
   const [info, setInfo] = useState('');
   const [busy, setBusy] = useState(false);
+  /** Eleven har redan en bokning samma dag på samma kurs (annat pass) */
+  const [sameDay, setSameDay] = useState<{ studentId: number; hits: SameDayHit[] } | null>(null);
   const ctrl = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -874,13 +896,40 @@ function AddStudent({ kursId, onAdded, isKombo }: { kursId: number; onAdded: () 
 
   const reset = () => { setPicked(null); setCreating(null); setQ(''); setHits([]); setParts('both'); };
 
-  const enroll = async (studentId: number) => {
+  const enroll = async (studentId: number, ignoreSameDay = false) => {
     const res = await fetch(`/api/admin/kurser/${kursId}/deltagare`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ studentId, sendConfirmation, ...(isKombo ? { comboParts: parts } : {}) }),
+      body: JSON.stringify({ studentId, sendConfirmation, ignoreSameDay, ...(isKombo ? { comboParts: parts } : {}) }),
     });
-    if (!res.ok) { setError((await res.json()).error ?? 'Något gick fel'); return false; }
+    if (!res.ok) {
+      const d = await res.json().catch(() => ({}));
+      if (res.status === 409 && Array.isArray(d.sameDay) && d.sameDay.length) { setSameDay({ studentId, hits: d.sameDay }); return false; }
+      setError(d.error ?? 'Något gick fel');
+      return false;
+    }
     return true;
+  };
+
+  // Flytta elevens befintliga bokning (med betalning) till den här kursen i stället för att boka igen
+  const moveHere = async (hit: SameDayHit) => {
+    setBusy(true);
+    setError('');
+    const res = await fetch(`/api/admin/deltagare/${hit.bookingId}/flytta`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId: kursId, notify: false }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (res.ok) { setSameDay(null); reset(); setInfo('Den befintliga bokningen flyttades hit – betalningen följde med.'); }
+    else setError(d.error ?? 'Kunde inte flytta bokningen');
+    setBusy(false);
+    await onAdded();
+  };
+  const bookAnyway = async () => {
+    if (!sameDay) return;
+    setBusy(true);
+    if (await enroll(sameDay.studentId, true)) { setSameDay(null); reset(); }
+    setBusy(false);
+    await onAdded();
   };
 
   const add = async () => {
@@ -987,6 +1036,26 @@ function AddStudent({ kursId, onAdded, isKombo }: { kursId: number; onAdded: () 
             </div>
           )}
           <Checkbox checked={sendConfirmation} onChange={setSendConfirmation}>Skicka bokningsbekräftelse via e-post</Checkbox>
+        </div>
+      )}
+      {sameDay && (
+        <div className="mt-4 rounded-2xl border border-amber-400/40 bg-amber-400/10 p-4">
+          <p className="font-semibold text-amber-200">⚠️ Eleven har redan en bokning samma dag</p>
+          <p className="text-sm text-white/60 mt-1">Flytta den hit i stället för att boka igen – då följer betalningen med och eleven räknas inte två gånger.</p>
+          <ul className="mt-3 space-y-2">
+            {sameDay.hits.map(h => (
+              <li key={h.bookingId} className="flex flex-wrap items-center gap-2 text-sm">
+                <span className="flex-1 min-w-[200px]">{h.text}</span>
+                {h.canMove
+                  ? <Button variant="primary" className="!h-9" onClick={() => moveHere(h)} disabled={busy}>Flytta hit</Button>
+                  : <span className="text-white/50">Kan inte flyttas (incheckad eller fakturerad)</span>}
+              </li>
+            ))}
+          </ul>
+          <div className="flex flex-wrap gap-2 mt-3">
+            <Button className="!h-9" onClick={bookAnyway} disabled={busy}>Boka ändå (ny bokning)</Button>
+            <Button className="!h-9" onClick={() => setSameDay(null)} disabled={busy}>Avbryt</Button>
+          </div>
         </div>
       )}
       {error && <p className="text-sm text-red-400 mt-3">{error}</p>}

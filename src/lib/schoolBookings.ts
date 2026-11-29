@@ -3,6 +3,7 @@ import { recalcSeats } from './kurser';
 import { meetingPlaceFor } from './allocations';
 import { linkBookingToStudent } from './students';
 import { sendBookingConfirmationEmail, sendCancellationEmail, sendInternalBookingNotification } from './email';
+import { sameDayBookings, sameDayMessage } from './sameDay';
 
 /*
  * En trafikskolas elever på ett pass – samma regler oavsett om skolan själv (skolportalen)
@@ -95,6 +96,17 @@ export async function addSchoolBooking(
 
   const existing = await prisma.booking.findFirst({ where: { sessionId, personnummer, status: { not: 'Canceled' } } });
   if (existing) return { error: 'Detta personnummer är redan bokat på detta pass', status: 409 };
+
+  // Samma person redan bokad samma dag på samma kurs (annat pass) – boka inte en gång till
+  const sameDay = await sameDayBookings(sessionId, { personnummer });
+  if (sameDay.length) {
+    return {
+      error: by === 'admin'
+        ? sameDayMessage(guestName.trim(), sameDay)
+        : `Personen är redan bokad på den här kursen samma dag (kl ${sameDay[0].time}). Kontakta Uppsala Halkbana om bokningen ska ändras.`,
+      status: 409,
+    };
+  }
 
   const booking = await prisma.booking.create({
     data: {
