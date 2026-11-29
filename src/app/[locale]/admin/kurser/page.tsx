@@ -37,7 +37,7 @@ const monthKey = (iso: string) => new Date(iso).toLocaleDateString('sv-SE', { mo
 
 export default function KurserPage() {
   const locale = useLocale();
-  const [view, setView] = useState<'upcoming' | 'past'>('upcoming');
+  const [view, setView] = useState<'upcoming' | 'past' | 'canceled'>('upcoming');
   const [filialId, setFilialId] = useState('');
   const [rows, setRows] = useState<KursRow[] | null>(null);
   const [filialer, setFilialer] = useState<{ id: number; name: string }[]>([]);
@@ -71,13 +71,13 @@ export default function KurserPage() {
     >
       <div className="flex flex-col sm:flex-row gap-3 mb-6">
         <div className="inline-flex p-1 rounded-2xl bg-[#1c1c1f] self-start">
-          {(['upcoming', 'past'] as const).map(v => (
+          {(['upcoming', 'past', 'canceled'] as const).map(v => (
             <button
               key={v}
               onClick={() => setView(v)}
               className={clsx('px-4 py-2 rounded-xl text-sm font-semibold transition', view === v ? 'bg-white/10 text-white' : 'text-white/50 hover:text-white')}
             >
-              {v === 'upcoming' ? 'Kommande' : 'Genomförda'}
+              {v === 'upcoming' ? 'Kommande' : v === 'past' ? 'Genomförda' : 'Inställda'}
             </button>
           ))}
         </div>
@@ -93,7 +93,7 @@ export default function KurserPage() {
         <div className="py-20 flex justify-center"><div className="w-6 h-6 border-2 border-white/50 border-t-transparent rounded-full animate-spin" /></div>
       ) : rows.length === 0 ? (
         <div className="rounded-3xl bg-[#1c1c1f] p-10 text-center text-white/50">
-          {view === 'upcoming' ? 'Inga kommande kurser. Skapa en med "Ny kurs".' : 'Inga genomförda kurser.'}
+          {view === 'upcoming' ? 'Inga kommande kurser. Skapa en med "Ny kurs".' : view === 'past' ? 'Inga genomförda kurser.' : 'Inga inställda kurser.'}
         </div>
       ) : (
         <div className="space-y-8">

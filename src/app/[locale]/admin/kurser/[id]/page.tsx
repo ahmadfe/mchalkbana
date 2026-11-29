@@ -212,7 +212,7 @@ export default function KursPage({ params }: { params: { id: string } }) {
       subtitle={
         <p className={clsx('mt-1.5 text-base sm:text-lg text-white/80', kurs.status === 'canceled' && 'line-through text-white/40')}>
           {dateLine}
-          <span className={clsx('ml-2 text-sm font-semibold', isPast ? 'text-white/40' : 'text-emerald-300')}>· {countdown}</span>
+          {kurs.status !== 'canceled' && <span className={clsx('ml-2 text-sm font-semibold', isPast ? 'text-white/40' : 'text-emerald-300')}>· {countdown}</span>}
         </p>
       }
       back={{ href: '/admin/kurser', label: 'Kurser' }}
@@ -235,12 +235,14 @@ export default function KursPage({ params }: { params: { id: string } }) {
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
         <Stat value={`${active.length}/${kurs.seatLimit}`} label="Anmälda av platser">
+          {kurs.status !== 'canceled' && (<>
           <div className="mt-3 h-1.5 rounded-full bg-white/10 overflow-hidden">
             <div className={clsx('h-full rounded-full', free <= 0 ? 'bg-red-500' : free <= 2 ? 'bg-amber-400' : 'bg-emerald-400')} style={{ width: `${Math.min(100, (active.length / Math.max(1, kurs.seatLimit)) * 100)}%` }} />
           </div>
           <p className={clsx('text-xs font-semibold mt-1.5', free <= 0 ? 'text-red-400' : free <= 2 ? 'text-amber-300' : 'text-emerald-300')}>
             {free < 0 ? `Överbokad med ${-free}` : free === 0 ? 'Fullt' : free === 1 ? '1 plats kvar' : `${free} platser kvar`}
           </p>
+          </>)}
         </Stat>
         <Stat value={STATUS_LABEL[kurs.status]} label="Status" tone={kurs.status === 'canceled' ? 'red' : kurs.status === 'completed' ? 'green' : undefined} />
         <Stat value={reportLabel} label="Rapportering" tone={kurs.reportedAt ? 'green' : undefined} muted={!kurs.reportToTS} />

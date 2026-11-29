@@ -18,13 +18,16 @@ export async function GET(request: Request) {
   if (!(await requireAdmin(request))) return NextResponse.json({ error: 'Ej behörig' }, { status: 403 });
 
   const url = new URL(request.url);
-  const past = url.searchParams.get('view') === 'past';
+  // view: upcoming (standard) | past | canceled – inställda kurser visas bara under "Inställda"
+  const view = url.searchParams.get('view');
+  const past = view === 'past';
+  const canceled = view === 'canceled';
   const filialId = url.searchParams.get('filialId');
   const today = startOfTodayStockholm();
 
   const sessions = await prisma.session.findMany({
     where: {
-      endTime: past ? { lt: today } : { gte: today },
+      ...(canceled ? { status: 'canceled' } : { status: { not: 'canceled' }, endTime: past ? { lt: today } : { gte: today } }),
       ...(filialId ? { schoolId: Number(filialId) } : {}),
     },
     include: {
@@ -36,8 +39,8 @@ export async function GET(request: Request) {
         select: { status: true, bookedBySchoolUserId: true, payment: { select: { id: true } } },
       },
     },
-    orderBy: { startTime: past ? 'desc' : 'asc' },
-    take: past ? 300 : undefined,
+    orderBy: { startTime: past || canceled ? 'desc' : 'asc' },
+    take: past || canceled ? 300 : undefined,
   });
 
   return NextResponse.json({

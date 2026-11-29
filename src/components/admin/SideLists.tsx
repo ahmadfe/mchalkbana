@@ -63,7 +63,7 @@ const Spinner = () => <div className="py-16 flex justify-center"><div className=
 // ── Kurser ────────────────────────────────────────────────────────────
 
 interface KursRow { id: number; startTime: string; endTime: string; title: string; courseType: string; seatLimit: number; booked: number; status: string }
-type KursView = 'upcoming' | 'past';
+type KursView = 'upcoming' | 'past' | 'canceled';
 
 const kursCache: Partial<Record<KursView, KursRow[]>> = {};
 let lastKursView: KursView = 'upcoming';
@@ -91,7 +91,7 @@ export function KurserSideList({ activeId }: { activeId: number }) {
     <>
       <div className="px-4 pt-6 pb-3 border-b border-white/5">
         <Header title="Kurser" newHref="/admin/kurser/ny" />
-        <Segmented value={view} onChange={setView} options={[['upcoming', 'Kommande'], ['past', 'Genomförda']]} />
+        <Segmented value={view} onChange={setView} options={[['upcoming', 'Kommande'], ['past', 'Genomförda'], ['canceled', 'Inställda']]} />
       </div>
       <div className="flex-1 overflow-y-auto px-2 py-2">
         {rows === null ? <Spinner /> : rows.length === 0 ? (
