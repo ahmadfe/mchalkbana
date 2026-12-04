@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useLocale } from 'next-intl';
-import { Copy, KeyRound, Pencil, Plus, Power, Trash2, X } from 'lucide-react';
+import { Clock, Copy, Download, FileText, KeyRound, Pencil, Plus, Power, Trash2, X } from 'lucide-react';
 import clsx from 'clsx';
 import AdminShell from '@/components/admin/AdminShell';
 import { Badge, Button, Field, Input, Select, formatDate } from '@/components/admin/ui';
@@ -29,6 +29,7 @@ export default function PersonalPage() {
   const [editing, setEditing] = useState<Account | null>(null);
   const [password, setPassword] = useState<{ name: string; email: string; password: string; fresh: boolean } | null>(null);
   const [error, setError] = useState('');
+  const [timesheet, setTimesheet] = useState<Account | null>(null);
 
   const load = useCallback(() => fetch('/api/admin/personal').then(r => r.json()).then(d => setAccounts(d.accounts ?? [])), []);
   useEffect(() => { load(); }, [load]);
@@ -120,8 +121,10 @@ export default function PersonalPage() {
                   </p>
                 </div>
               </div>
-              {a.canManage && (
+              {(a.canManage || (owner && a.role === 'instructor')) && (
                 <div className="flex flex-wrap gap-1.5 sm:justify-end -ml-1 sm:ml-0">
+                  {owner && a.role === 'instructor' && <IconButton label="Timrapport" onClick={() => setTimesheet(a)}><Clock className="w-4 h-4" /></IconButton>}
+                  {a.canManage && <>
                   <IconButton label="Redigera" onClick={() => setEditing(a)}><Pencil className="w-4 h-4" /></IconButton>
                   <IconButton label="Nytt lösenord" onClick={() => resetPassword(a)}><KeyRound className="w-4 h-4" /></IconButton>
                   {!a.superUser && !a.isMe && (a.role === 'school' && a.hasHistory ? (
@@ -131,6 +134,7 @@ export default function PersonalPage() {
                   ) : (
                     <IconButton label="Ta bort" onClick={() => remove(a)} tone="red"><Trash2 className="w-4 h-4" /></IconButton>
                   ))}
+                  </>}
                 </div>
               )}
             </div>
@@ -172,6 +176,7 @@ export default function PersonalPage() {
         />
       )}
       {password && <PasswordSheet {...password} onClose={() => setPassword(null)} />}
+      {timesheet && <TimesheetSheet account={timesheet} locale={locale} onClose={() => setTimesheet(null)} />}
     </AdminShell>
   );
 }
@@ -270,6 +275,64 @@ function PasswordSheet({ name, email, password, fresh, onClose }: { name: string
       </div>
       {copied && <p className="text-sm text-emerald-300 mt-2">Kopierat</p>}
       <Button variant="primary" className="w-full mt-5" onClick={onClose}>Klar</Button>
+    </Sheet>
+  );
+}
+
+const MONTH_RE = /^\d{4}-\d{2}$/;
+
+/** Timrapport för en instruktör: välj månad → Excel eller PDF (utskrift). Bara ägaren. */
+function TimesheetSheet({ account, locale, onClose }: { account: Account; locale: string; onClose: () => void }) {
+  // Förvald: förra månaden (lönen görs oftast i efterhand)
+  const [month, setMonth] = useState(() => {
+    const d = new Date();
+    d.setDate(1);
+    d.setMonth(d.getMonth() - 1);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  });
+  const [preview, setPreview] = useState<{ total: number; courses: number } | null>(null);
+  const [error, setError] = useState('');
+  const ok = MONTH_RE.test(month);
+
+  useEffect(() => {
+    setPreview(null);
+    setError('');
+    if (!MONTH_RE.test(month)) return;
+    fetch(`/api/admin/personal/${account.id}/timrapport?month=${month}`)
+      .then(async r => {
+        const d = await r.json();
+        if (r.ok) setPreview({ total: d.total, courses: d.courses });
+        else setError(d.error ?? 'Något gick fel');
+      })
+      .catch(() => setError('Något gick fel'));
+  }, [account.id, month]);
+
+  return (
+    <Sheet title={`Timrapport – ${account.name}`} onClose={onClose}>
+      <div className="space-y-4">
+        <Field label="Månad"><Input type="month" value={month} onChange={e => setMonth(e.target.value)} className="[color-scheme:dark]" /></Field>
+        <p className="text-sm text-white/60">
+          {error ? <span className="text-red-400">{error}</span>
+            : preview ? <><strong className="text-white">{preview.total.toLocaleString('sv-SE')} timmar</strong> · {preview.courses} {preview.courses === 1 ? 'kurs' : 'kurser'}. Timmar = kurstiden för varje kurs där {account.name} är ansvarig lärare. Inställda kurser räknas inte.</>
+            : 'Räknar…'}
+        </p>
+        <div className="flex flex-col sm:flex-row gap-2">
+          <a
+            href={ok ? `/api/admin/personal/${account.id}/timrapport?month=${month}&format=xlsx` : undefined}
+            className={clsx('flex-1 h-11 rounded-full bg-white text-black text-sm font-semibold inline-flex items-center justify-center gap-2', !ok && 'opacity-40 pointer-events-none')}
+          >
+            <Download className="w-4 h-4" /> Excel (.xlsx)
+          </a>
+          <a
+            href={ok ? `/${locale}/admin/personal/${account.id}/timrapport?month=${month}` : undefined}
+            target="_blank"
+            rel="noopener"
+            className={clsx('flex-1 h-11 rounded-full bg-white/10 text-sm font-semibold inline-flex items-center justify-center gap-2 hover:bg-white/15', !ok && 'opacity-40 pointer-events-none')}
+          >
+            <FileText className="w-4 h-4" /> PDF
+          </a>
+        </div>
+      </div>
     </Sheet>
   );
 }
