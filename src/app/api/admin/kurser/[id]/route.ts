@@ -28,6 +28,7 @@ export async function GET(request: Request, { params }: { params: { id: string }
       bookings: {
         include: {
           payment: { select: { amount: true, provider: true, status: true, createdAt: true, note: true } },
+          pendingPayment: { select: { amount: true, provider: true, note: true, createdByName: true, createdAt: true } },
           bookedBySchoolUser: { select: { name: true } },
           checkedInBy: { select: { name: true } },
           coupon: { select: { code: true } },
@@ -73,6 +74,7 @@ export async function GET(request: Request, { params }: { params: { id: string }
       coupon: b.coupon ? { code: formatCode(b.coupon.code), discount: b.couponDiscount ?? 0 } : null,
       payment: b.payment ? { ...b.payment, createdAt: b.payment.createdAt.toISOString() } : null,
       paid: !!b.payment || b.status === 'Paid',
+      pendingPayment: b.pendingPayment ? { ...b.pendingPayment, createdAt: b.pendingPayment.createdAt.toISOString() } : null,
       attendance: b.attendance,
       result: b.result,
       checkedInAt: b.checkedInAt?.toISOString() ?? null,

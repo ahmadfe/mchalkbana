@@ -25,6 +25,7 @@ export async function GET(request: Request) {
       attendance: true, payNote: true, price: true, priceOverride: true, bookedBySchoolUserId: true,
       user: { select: { name: true, phone: true, email: true } },
       payment: { select: { amount: true, status: true, provider: true } },
+      pendingPayment: { select: { amount: true, provider: true, note: true, createdByName: true, createdAt: true } },
       session: { select: { id: true, startTime: true, endTime: true, discountPrice: true, course: { select: { titleSv: true, price: true } } } },
     },
     orderBy: { session: { startTime: 'desc' } },
@@ -41,6 +42,8 @@ export async function GET(request: Request) {
     note: b.payNote,
     // En påbörjad men inte klar betalning (t.ex. avbruten Swish) – visa vilken
     pending: b.payment ? `${b.payment.provider} ${b.payment.status}` : null,
+    // Registrerad av personal – väntar på ägarens godkännande
+    approval: b.pendingPayment ? { ...b.pendingPayment, createdAt: b.pendingPayment.createdAt.toISOString() } : null,
     amount: expectedPrice({ ...b, payment: null }, b.session, null),
     slot: {
       id: b.session.id,

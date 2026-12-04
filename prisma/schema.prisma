@@ -146,47 +146,49 @@ model SessionSchoolAllocation {
 }
 
 model Booking {
-  id                    Int            @id @default(autoincrement())
+  id                    Int             @id @default(autoincrement())
   sessionId             Int
-  session               Session        @relation(fields: [sessionId], references: [id])
+  session               Session         @relation(fields: [sessionId], references: [id])
   userId                Int?
-  user                  User?          @relation(fields: [userId], references: [id])
+  user                  User?           @relation(fields: [userId], references: [id])
   studentId             Int?
-  student               Student?       @relation(fields: [studentId], references: [id], onDelete: SetNull)
+  student               Student?        @relation(fields: [studentId], references: [id], onDelete: SetNull)
   guestName             String?
   personnummer          String?
   guestPhone            String?
   guestEmail            String?
   note                  String? // anteckning från skolan eller admin, t.ex. "behöver tolk"
-  bookingTime           DateTime       @default(now())
-  status                String         @default("Pending")
-  bookedByRole          String         @default("student")
+  bookingTime           DateTime        @default(now())
+  status                String          @default("Pending")
+  bookedByRole          String          @default("student")
   bookedBySchoolUserId  Int?
-  bookedBySchoolUser    User?          @relation("BookingSchoolUser", fields: [bookedBySchoolUserId], references: [id])
+  bookedBySchoolUser    User?           @relation("BookingSchoolUser", fields: [bookedBySchoolUserId], references: [id])
   reminderSentAt        DateTime?
   emailReminderSentAt   DateTime?
   result                String?
   resultNote            String?
-  attendance            String         @default("registered") // registered | attended | no_show | late_cancel
+  attendance            String          @default("registered") // registered | attended | no_show | late_cancel
   checkedInAt           DateTime?
   checkedInById         Int?
-  checkedInBy           User?          @relation("BookingCheckedInBy", fields: [checkedInById], references: [id])
+  checkedInBy           User?           @relation("BookingCheckedInBy", fields: [checkedInById], references: [id])
   idType                String? // korkort | pass | nationellt_id | id_kort
   checkInInstructorId   Int?
   checkInInstructorName String? // lärare som checkade in (kursens tilldelade lärare)
   payment               Payment?
+  // Betalning som personal registrerat – räknas först när ägaren godkänt den
+  pendingPayment        PendingPayment?
   invoiceId             Int?
-  invoice               Invoice?       @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
+  invoice               Invoice?        @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
   // Pris eleven ska betala, satt när betalningen startar (rabattkod eller rea inräknad)
   price                 Int?
   couponId              Int?
-  coupon                Coupon?        @relation(fields: [couponId], references: [id], onDelete: SetNull)
+  coupon                Coupon?         @relation(fields: [couponId], references: [id], onDelete: SetNull)
   schoolCredits         SchoolCredit[]
   couponDiscount        Int? // kronor som rabattkoden drog av
   priceOverride         Int? // pris satt för hand av admin (går före skolpris och kurspris)
-  comboParts            String         @default("both") // kombokurs: both | risk1 | risk2
+  comboParts            String          @default("both") // kombokurs: both | risk1 | risk2
   stripeIntentId        String? // Stripe PaymentIntent (pi_…) medan kortbetalningen/Klarna pågår
-  payNote               String         @default("") // ägarens anteckning om obetald elev, t.ex. "lovat Swish fredag" (syns inte för skolan)
+  payNote               String          @default("") // ägarens anteckning om obetald elev, t.ex. "lovat Swish fredag" (syns inte för skolan)
 
   @@index([studentId])
   @@index([invoiceId])
@@ -256,6 +258,20 @@ model Payment {
   status        String   @default("Pending")
   transactionId String?
   note          String   @default("") // t.ex. "kontant till Ali"
+  createdAt     DateTime @default(now())
+}
+
+/// Betalning som registrerats av personal (inte ägaren). Bokningen är obetald tills ägaren godkänner – då skapas en Payment.
+model PendingPayment {
+  id            Int      @id @default(autoincrement())
+  bookingId     Int      @unique
+  booking       Booking  @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  amount        Int
+  provider      String
+  transactionId String?
+  note          String   @default("")
+  createdById   Int?
+  createdByName String   @default("")
   createdAt     DateTime @default(now())
 }
 

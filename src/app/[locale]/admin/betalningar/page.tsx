@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useLocale } from 'next-intl';
-import { AlertCircle, ChevronLeft, ChevronRight, Download, Pencil, RotateCcw, Search } from 'lucide-react';
+import { AlertCircle, ChevronLeft, ChevronRight, Download, Pencil, RotateCcw, Search, Trash2 } from 'lucide-react';
 import clsx from 'clsx';
 import AdminShell from '@/components/admin/AdminShell';
 import { Badge, Button, Input, Select, formatDate } from '@/components/admin/ui';
@@ -47,6 +47,8 @@ interface UnpaidRow {
   attendance: string;
   note: string;
   pending: string | null;
+  /** Registrerad av personal – väntar på ägarens godkännande */
+  approval: { amount: number; provider: string; note: string; createdByName: string; createdAt: string } | null;
   amount: number;
   slot: { id: number; startTime: string; endTime: string; course: string };
 }
@@ -141,11 +143,15 @@ export default function BetalningarPage() {
     setUnpaid(res.ok ? body.rows : []);
   }, []);
   useEffect(() => { if (owner) loadUnpaid(); }, [owner, loadUnpaid]);
+  // Att godkänna visas alltid, oavsett period
   const unpaid = useMemo(() => unpaidAll && (allDates ? unpaidAll : unpaidAll.filter(r => {
+    if (r.approval) return true;
     const t = new Date(r.slot.startTime).getTime();
     return t >= period.from.getTime() && t < period.to.getTime();
   })), [unpaidAll, allDates, period]);
   const unpaidSum = (unpaid ?? []).reduce((s, r) => s + r.amount, 0);
+  // Betalningar från personal som väntar på godkännande – alla datum
+  const approvalCount = (unpaidAll ?? []).filter(r => r.approval).length;
 
   const isSchool = (r: Row) => r.kind !== 'payment' || !!r.school;
   const shown = useMemo(() => {
@@ -192,7 +198,7 @@ export default function BetalningarPage() {
 
   const tabs = (
     <div className="flex p-1 rounded-2xl bg-[#1c1c1f] mb-3 w-full sm:w-auto sm:inline-flex">
-      {([['paid', 'Betalningar'], ['unpaid', `Obetalda${unpaid ? ` (${unpaid.length})` : ''}`], ['month', 'Per månad']] as const).map(([v, label]) => (
+      {([['paid', 'Betalningar'], ['unpaid', `Obetalda${unpaid ? ` (${unpaid.length})` : ''}${approvalCount ? ` · ${approvalCount} att godkänna` : ''}`], ['month', 'Per månad']] as const).map(([v, label]) => (
         <button key={v} onClick={() => setView(v)} className={clsx('flex-1 sm:flex-none h-10 px-4 sm:px-5 rounded-xl text-sm font-semibold transition whitespace-nowrap', view === v ? 'bg-white text-black' : 'text-white/60 hover:text-white')}>{label}</button>
       ))}
     </div>
@@ -283,7 +289,7 @@ export default function BetalningarPage() {
       {error && <p className="text-sm text-red-400 mb-4">{error}</p>}
 
       {view === 'unpaid' ? (
-        <UnpaidList rows={unpaid} shown={unpaidShown} locale={locale} onChange={loadUnpaid} allDates={allDates} setAllDates={setAllDates} totalAll={unpaidAll?.length ?? 0} periodLabel={period.label} />
+        <UnpaidList rows={unpaid} shown={unpaidShown} locale={locale} onChange={async () => { await Promise.all([loadUnpaid(), load()]); }} allDates={allDates} setAllDates={setAllDates} totalAll={unpaidAll?.length ?? 0} periodLabel={period.label} />
       ) : !rows ? (
         <div className="py-20 flex justify-center"><div className="w-6 h-6 border-2 border-white/50 border-t-transparent rounded-full animate-spin" /></div>
       ) : shown.length === 0 ? (
@@ -333,6 +339,19 @@ function PaymentRow({ r, locale, onChange }: { r: Row; locale: string; onChange:
     const res = await fetch(`/api/admin/payments/${r.id}/refund`, { method: 'POST' });
     setBusy(false);
     if (!res.ok) { alert((await res.json()).error ?? 'Något gick fel'); return; }
+    await onChange();
+  };
+
+  // Bara betalningar registrerade för hand (ingen Swish/Stripe-referens) kan tas bort
+  const manual = r.kind === 'payment' && r.status === 'Succeeded' && !r.transactionId && !['klarna', 'stripe', 'stripe_klarna'].includes(r.method);
+  const remove = async () => {
+    if (!confirm(`Ta bort betalningen ${kr(r.amount)} för ${r.name}?
+
+Bokningen blir obetald igen. Används när betalningen registrerats fel (dubbel, fel belopp, test).`)) return;
+    setBusy(true);
+    const res = await fetch(`/api/admin/payments/${r.id}`, { method: 'DELETE' });
+    setBusy(false);
+    if (!res.ok) { alert((await res.json().catch(() => ({}))).error ?? 'Något gick fel'); return; }
     await onChange();
   };
 
@@ -417,6 +436,11 @@ function PaymentRow({ r, locale, onChange }: { r: Row; locale: string; onChange:
                   <RotateCcw className="w-3.5 h-3.5" /> Återbetala
                 </button>
               )}
+              {manual && (
+                <button onClick={remove} disabled={busy} className="inline-flex items-center gap-1 text-white/45 hover:text-red-300">
+                  <Trash2 className="w-3.5 h-3.5" /> Ta bort
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -446,8 +470,11 @@ function UnpaidList({ rows, shown, locale, onChange, allDates, setAllDates, tota
   if (!rows) return <div className="py-20 flex justify-center"><div className="w-6 h-6 border-2 border-white/50 border-t-transparent rounded-full animate-spin" /></div>;
 
   const now = Date.now();
-  const held = shown.filter(r => new Date(r.slot.startTime).getTime() <= now);
-  const coming = shown.filter(r => new Date(r.slot.startTime).getTime() > now).reverse(); // närmast först
+  // Registrerade av personal – visas överst tills ägaren godkänt eller avvisat (alla datum)
+  const approvals = rows.filter(r => r.approval);
+  const rest = shown.filter(r => !r.approval);
+  const held = rest.filter(r => new Date(r.slot.startTime).getTime() <= now);
+  const coming = rest.filter(r => new Date(r.slot.startTime).getTime() > now).reverse(); // närmast först
   const sum = (l: UnpaidRow[]) => l.reduce((s, r) => s + r.amount, 0);
 
   const group = (title: string, list: UnpaidRow[], tone: string) => list.length > 0 && (
@@ -478,6 +505,7 @@ function UnpaidList({ rows, shown, locale, onChange, allDates, setAllDates, tota
       {rows.length === 0 ? (
         <div className="rounded-3xl bg-[#1c1c1f] p-10 text-center text-white/50">Inga obetalda elever {allDates ? '' : 'med kurs i perioden'} – alla har betalat eller har en trafikskola.</div>
       ) : shown.length === 0 && <div className="rounded-3xl bg-[#1c1c1f] p-10 text-center text-white/50">Ingen obetald elev matchar sökningen.</div>}
+      {group('Väntar på ditt godkännande', approvals, 'text-sky-300')}
       {group('Kursen har varit', held, 'text-red-300')}
       {group('Kommande kurs', coming, 'text-amber-300')}
     </div>
@@ -492,6 +520,16 @@ function UnpaidItem({ r, locale, onChange }: { r: UnpaidRow; locale: string; onC
   const days = Math.floor((Date.now() - start.getTime()) / 86400000);
   const ago = days < 0 ? (days === -1 ? 'imorgon' : `om ${-days} dagar`) : days === 0 ? 'idag' : days === 1 ? 'igår' : `${days} dagar sedan`;
   const att = ATTENDANCE[r.attendance];
+
+  const decide = async (action: 'approve' | 'reject') => {
+    if (action === 'reject' && !confirm(`Avvisa betalningen för ${r.name}? Bokningen förblir obetald.`)) return;
+    setBusy(true);
+    const res = await fetch(`/api/admin/bookings/${r.bookingId}/payment/approve`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action }) });
+    const d = await res.json().catch(() => ({}));
+    setBusy(false);
+    if (!res.ok) alert(d.error ?? 'Något gick fel');
+    await onChange();
+  };
 
   const saveNote = async () => {
     setBusy(true);
@@ -524,11 +562,24 @@ function UnpaidItem({ r, locale, onChange }: { r: UnpaidRow; locale: string; onC
               <p className="font-headline font-extrabold">{kr(r.amount)}</p>
               <div className="flex items-center justify-end gap-1.5 mt-1">
                 <span className="text-xs text-white/50">{ago}</span>
-                <Badge tone={days >= 0 ? 'red' : 'amber'}>Obetald</Badge>
+                {r.approval ? <Badge tone="blue">Att godkänna</Badge> : <Badge tone={days >= 0 ? 'red' : 'amber'}>Obetald</Badge>}
               </div>
               {att && <div className="mt-1"><Badge tone={att.tone}>{att.label}</Badge></div>}
             </div>
           </div>
+
+          {r.approval && (
+            <div className="mt-3 rounded-2xl bg-sky-500/10 ring-1 ring-sky-400/30 p-3 flex flex-col sm:flex-row sm:items-center gap-3">
+              <p className="text-sm flex-1">
+                <strong>{r.approval.createdByName || 'Personal'}</strong> registrerade <strong>{kr(r.approval.amount)}</strong> {METHOD_LABEL[r.approval.provider.toLowerCase()] ?? r.approval.provider} · {formatDate(r.approval.createdAt, { day: 'numeric', month: 'short' })} {hm(r.approval.createdAt)}
+                {r.approval.note && <span className="block text-amber-200/90">📝 {r.approval.note}</span>}
+              </p>
+              <div className="flex gap-2 shrink-0">
+                <Button variant="primary" className="!h-9" onClick={() => decide('approve')} disabled={busy}>Godkänn</Button>
+                <Button className="!h-9" onClick={() => decide('reject')} disabled={busy}>Avvisa</Button>
+              </div>
+            </div>
+          )}
 
           {editing ? (
             <div className="flex flex-wrap items-center gap-2 mt-2">

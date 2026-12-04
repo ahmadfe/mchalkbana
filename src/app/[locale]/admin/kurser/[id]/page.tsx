@@ -18,6 +18,8 @@ import { Badge, Button, Card, Checkbox, Select, formatDate } from '@/components/
 import { CREDIT_METHOD_LABEL } from '@/lib/schoolCreditLabels';
 import { ReservationFields, newReservation, reservationPayload, useReservationData, type ReservationDraft } from '@/components/admin/Reservations';
 import type { SameDayHit } from '@/lib/sameDay';
+import { useAuth } from '@/context/AuthContext';
+import { isOwner } from '@/lib/owner';
 
 interface Kurs {
   id: number;
@@ -64,6 +66,8 @@ interface Participant {
   comboParts: ComboParts;
   payment: { amount: number; provider: string; status: string; createdAt: string; note: string } | null;
   paid: boolean;
+  /** Registrerad av personal – räknas när ägaren godkänt */
+  pendingPayment: { amount: number; provider: string; note: string; createdByName: string; createdAt: string } | null;
   attendance: string;
   result: string | null;
   checkedInAt: string | null;
@@ -176,7 +180,7 @@ export default function KursPage({ params }: { params: { id: string } }) {
       ['Namn', 'Personnummer', 'Telefon', 'E-post', 'Bokad av', ...(isKombo ? ['Delar'] : []), 'Pris', 'Betalning', 'Närvaro', 'Incheckad'],
       ...active.map(p => [
         p.name, p.personnummer, p.phone, p.email, p.schoolName ?? 'Elev', ...(isKombo ? [COMBO_PARTS_LABEL[p.comboParts]] : []), String(p.price),
-        p.schoolName ? 'Faktureras skolan' : p.paid ? `Betald${p.payment ? ` (${PROVIDER_LABEL[p.payment.provider] ?? p.payment.provider})` : ''}` : 'Inte betald',
+        p.schoolName ? 'Faktureras skolan' : p.paid ? `Betald${p.payment ? ` (${PROVIDER_LABEL[p.payment.provider] ?? p.payment.provider})` : ''}` : p.pendingPayment ? 'Väntar på godkännande' : 'Inte betald',
         ATTENDANCE_OPTIONS.find(a => a.value === p.attendance)?.label ?? p.attendance,
         p.checkedInAt ? `${formatDate(p.checkedInAt)} ${hm(p.checkedInAt)}` : '',
       ]),
@@ -421,6 +425,8 @@ function ParticipantRow({ p, locale, onChange, behorighet, canCheckIn, instructo
   canCheckIn: boolean;
   instructors: { id: number; name: string }[];
 }) {
+  const { user } = useAuth();
+  const owner = isOwner(user);
   const [checkingIn, setCheckingIn] = useState(false);
   const [paying, setPaying] = useState(false);
   const [amount, setAmount] = useState(String(p.price));
@@ -498,10 +504,17 @@ Registrera ändå en NY betalning?`);
         d = await res.json().catch(() => ({}));
       }
       if (!res.ok) alert(d.error ?? 'Något gick fel');
+      else if (d.message) alert(d.message);
       await onChange();
       setBusy(false);
     }
     setPaying(false);
+  };
+
+  // Ägaren godkänner / avvisar en betalning som personal registrerat
+  const decide = async (action: 'approve' | 'reject') => {
+    if (action === 'reject' && !confirm(`Avvisa betalningen för ${p.name}? Bokningen förblir obetald.`)) return;
+    await call(`/api/admin/bookings/${p.bookingId}/payment/approve`, 'POST', { action });
   };
 
   const [partPay, setPartPay] = useState<{ amount: string; method: string; note: string } | null>(null);
@@ -567,6 +580,15 @@ Registrera ändå en NY betalning?`);
             {kr(p.price)}{p.payment ? ` · ${PROVIDER_LABEL[p.payment.provider] ?? p.payment.provider} ${formatDate(p.payment.createdAt, { day: 'numeric', month: 'short' })}` : ''}
           </span>{p.coupon && <Badge tone="green">Rabattkod {p.coupon.code} −{kr(p.coupon.discount)}</Badge>}
           {p.payment?.note && <span className="text-white/50">📝 {p.payment.note}</span>}</>
+        ) : p.pendingPayment ? (
+          <><Badge tone="amber">Väntar på godkännande</Badge><span className="text-white/60">
+            {kr(p.pendingPayment.amount)} · {PROVIDER_LABEL[p.pendingPayment.provider] ?? p.pendingPayment.provider} · reg. av {p.pendingPayment.createdByName || 'personal'} {formatDate(p.pendingPayment.createdAt, { day: 'numeric', month: 'short' })}
+          </span>
+          {p.pendingPayment.note && <span className="text-white/50">📝 {p.pendingPayment.note}</span>}
+          {owner && <>
+            <button onClick={() => decide('approve')} disabled={busy} className="h-8 px-3 rounded-full text-xs font-semibold bg-emerald-500 text-black hover:bg-emerald-400">Godkänn</button>
+            <button onClick={() => decide('reject')} disabled={busy} className="text-xs text-white/50 hover:text-red-400 underline">Avvisa</button>
+          </>}</>
         ) : (
           <><Badge tone="amber">Inte betald</Badge><span className="text-white/60">{kr(p.price)} – eleven har inte betalat än.</span></>
         )}
@@ -643,7 +665,7 @@ Registrera ändå en NY betalning?`);
         </div>
       )}
 
-      {!p.paid && !p.schoolName && (
+      {!p.paid && !p.schoolName && !p.pendingPayment && (
         paying ? (
           <div className="mt-3 rounded-2xl bg-white/5 p-4 space-y-3">
             <div className="flex flex-wrap items-center gap-2">

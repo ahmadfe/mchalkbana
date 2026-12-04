@@ -29,6 +29,8 @@ export async function completePaidBooking(
   await prisma.$transaction([
     prisma.booking.update({ where: { id: bookingId }, data: { status: 'Paid' } }),
     prisma.payment.create({ data: { bookingId, amount, provider, status, transactionId } }),
+    // Betald online – en väntande registrering från personalen behövs inte längre
+    prisma.pendingPayment.deleteMany({ where: { bookingId } }),
   ]);
 
   const start = new Date(booking.session.startTime);

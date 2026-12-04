@@ -836,6 +836,7 @@ export default function AdminPage() {
     }
     setAddPaymentSaving(false);
     if (!res.ok) { setAddPaymentError(data.error || 'Något gick fel'); return; }
+    if (data.message) alert(data.message);
     setAddPaymentBookingId(null);
     setAddPaymentForm({ amount: '', provider: 'Swish', transactionId: '' });
     await loadData();
