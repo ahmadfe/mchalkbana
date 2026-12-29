@@ -475,7 +475,7 @@ function UnpaidList({ rows, shown, locale, onChange, allDates, setAllDates, tota
   const rest = shown.filter(r => !r.approval);
   const held = rest.filter(r => new Date(r.slot.startTime).getTime() <= now);
   const coming = rest.filter(r => new Date(r.slot.startTime).getTime() > now).reverse(); // närmast först
-  const sum = (l: UnpaidRow[]) => l.reduce((s, r) => s + r.amount, 0);
+  const sum = (l: UnpaidRow[]) => l.reduce((s, r) => s + (r.approval?.amount ?? r.amount), 0);
 
   const group = (title: string, list: UnpaidRow[], tone: string) => list.length > 0 && (
     <section>
@@ -559,7 +559,8 @@ function UnpaidItem({ r, locale, onChange }: { r: UnpaidRow; locale: string; onC
               </Link>
             </div>
             <div className="text-right shrink-0">
-              <p className="font-headline font-extrabold">{kr(r.amount)}</p>
+              <p className="font-headline font-extrabold">{kr(r.approval ? r.approval.amount : r.amount)}</p>
+              {r.approval && r.approval.amount !== r.amount && <p className="text-xs text-white/45">Kurspris {kr(r.amount)}</p>}
               <div className="flex items-center justify-end gap-1.5 mt-1">
                 <span className="text-xs text-white/50">{ago}</span>
                 {r.approval ? <Badge tone="blue">Att godkänna</Badge> : <Badge tone={days >= 0 ? 'red' : 'amber'}>Obetald</Badge>}
@@ -573,6 +574,11 @@ function UnpaidItem({ r, locale, onChange }: { r: UnpaidRow; locale: string; onC
               <p className="text-sm flex-1">
                 <strong>{r.approval.createdByName || 'Personal'}</strong> registrerade <strong>{kr(r.approval.amount)}</strong> {METHOD_LABEL[r.approval.provider.toLowerCase()] ?? r.approval.provider} · {formatDate(r.approval.createdAt, { day: 'numeric', month: 'short' })} {hm(r.approval.createdAt)}
                 {r.approval.note && <span className="block text-amber-200/90">📝 {r.approval.note}</span>}
+                {r.approval.amount !== r.amount && (
+                  <span className="block text-amber-300 font-semibold mt-0.5">
+                    ⚠️ {kr(Math.abs(r.amount - r.approval.amount))} {r.approval.amount < r.amount ? 'mindre' : 'mer'} än kurspriset ({kr(r.amount)}). Godkänner du blir elevens pris {kr(r.approval.amount)}.
+                  </span>
+                )}
               </p>
               <div className="flex gap-2 shrink-0">
                 <Button variant="primary" className="!h-9" onClick={() => decide('approve')} disabled={busy}>Godkänn</Button>

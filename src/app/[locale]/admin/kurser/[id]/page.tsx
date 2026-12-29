@@ -585,6 +585,9 @@ Registrera ändå en NY betalning?`);
             {kr(p.pendingPayment.amount)} · {PROVIDER_LABEL[p.pendingPayment.provider] ?? p.pendingPayment.provider} · reg. av {p.pendingPayment.createdByName || 'personal'} {formatDate(p.pendingPayment.createdAt, { day: 'numeric', month: 'short' })}
           </span>
           {p.pendingPayment.note && <span className="text-white/50">📝 {p.pendingPayment.note}</span>}
+          {p.pendingPayment.amount !== p.price && (
+            <span className="text-amber-300 font-semibold">⚠️ {kr(Math.abs(p.price - p.pendingPayment.amount))} {p.pendingPayment.amount < p.price ? 'mindre' : 'mer'} än kurspriset ({kr(p.price)})</span>
+          )}
           {owner && <>
             <button onClick={() => decide('approve')} disabled={busy} className="h-8 px-3 rounded-full text-xs font-semibold bg-emerald-500 text-black hover:bg-emerald-400">Godkänn</button>
             <button onClick={() => decide('reject')} disabled={busy} className="text-xs text-white/50 hover:text-red-400 underline">Avvisa</button>
